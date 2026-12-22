@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     secret_key: str                       # no default: the app does not start without it
     access_token_minutes: int = 15        # short: it cannot be taken back
     refresh_token_days: int = 7           # long: kept in the database, can be taken back
+    upload_dir: str = "uploads"           # files from users go here, never into the code folders
+    avatar_max_bytes: int = 1_000_000     # 1 MB
 
 
 settings = Settings()

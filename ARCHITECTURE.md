@@ -26,6 +26,8 @@ Client, routers, tables with their links, and the WebSocket room. Arrows show wh
 | password_hash | str | never the password |
 | display_name | str | shown name, equals `name` by default |
 | role | str | `"user"` or `"admin"`, `server_default="user"` |
+| bio | str, may be empty | up to 200 characters |
+| avatar | str, may be empty | file name in `uploads/avatars`, made by the server |
 
 ### lots (items)
 
@@ -71,6 +73,10 @@ Client, routers, tables with their links, and the WebSocket room. Arrows show wh
 | POST | /auth/logout | refresh token in the body | 204, 401, 422 | 27 |
 | POST | /auth/logout-all | yes | 204, 401 | 27 |
 | GET | /users/me | yes | 200, 401 | 3 |
+| PATCH | /users/me | yes | 200, 401, 422 | 28 |
+| POST | /users/me/password | yes | 204, 401, 403, 422 | 28 |
+| POST | /users/me/avatar | yes | 200, 401, 413, 415, 422 | 28 |
+| GET | /users/{id}/avatar | yes | 200, 401, 404 | 28 |
 | GET | /users | yes, admin only | 200, 401, 403 | 26 |
 | PATCH | /users/{id}/role | yes, admin only | 200, 401, 403, 404, 422 | 26 |
 | WS | /ws/lots/{id}?token=... | yes, in the query | accepted, or closed with 1008 | 4 |
@@ -96,7 +102,7 @@ Client, routers, tables with their links, and the WebSocket room. Arrows show wh
 | app/security.py | password hash, JWT token, `get_current_user`, `CurrentUser`, `AdminUser` |
 | app/realtime.py | `ConnectionManager`: one room for each lot |
 | app/routers/auth.py | `/auth/token`, `/auth/refresh`, `/auth/logout`, `/auth/logout-all` |
-| app/routers/users.py | `/users`, `/users/me`, `/users/{id}/role` |
+| app/routers/users.py | `/users`, `/users/me`, password, avatar, `/users/{id}/role` |
 | make_admin.py | makes a user an admin straight in the database |
 | app/routers/lots.py | routes of `/lots` |
 | app/routers/bids.py | routes of `/lots/{id}/bids` |

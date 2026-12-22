@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -17,6 +17,20 @@ class UserOut(BaseModel):
     name: str
     display_name: str
     role: str
+    bio: str | None = None
+    avatar_url: str | None = None
+
+
+class ProfilePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")       # name, role and password cannot change here
+
+    display_name: Annotated[str, Field(min_length=1, max_length=64)] | None = None
+    bio: Annotated[str, Field(max_length=200)] | None = None
+
+
+class PasswordIn(BaseModel):
+    old_password: str
+    new_password: Annotated[str, Field(min_length=8, max_length=128)]
 
 
 class Token(BaseModel):

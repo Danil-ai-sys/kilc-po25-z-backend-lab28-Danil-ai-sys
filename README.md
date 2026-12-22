@@ -14,186 +14,192 @@ fastapi dev app/main.py
 pytest
 ```
 
-<!-- lab 27 instructions below -->
+<!-- lab 28 instructions below -->
 
 ---
 
-# Lab 27: Refresh tokens and logout
+# Lab 28: Profile, password and avatar
 
-Two lessons, Tue 01.12: 15:00 to 15:50 and 16:00 to 16:50. Login now gives two tokens: a short access token for every request and a long refresh token that only gets new tokens. The server keeps refresh tokens in a table, so it can close them: on logout, and when a stolen copy comes back.
+Homework. Deadline: **Tue 08.12, 23:59**. Lab 29 has the same deadline, so start with this one.
 
-Before you start, open `refresh.html` from this repository in the browser and go through all the steps with the «Дальше» button.
+Users can now change their own profile, change their password, and upload a picture. The server checks the size and the type of every file and picks the file name itself.
 
-## 0. Bring your lab 26 code here (5 min)
+## 0. Bring your lab 27 code here (5 min)
 
 - [ ] Clone this repository.
-- [ ] Copy from your lab 26 folder: `app/`, `docs/`, `migrations/`, `alembic.ini`, `service.py`, `ARCHITECTURE.md`, `requirements.txt`, `pytest.ini`, `.env.example`, `.env`.
-- [ ] Do not copy `tests/`, `bench.py`, `conftest.py`, `make_admin.py`, `.git`, `.venv` or `.db` files.
-- [ ] Copy the top part of your lab 26 README over the first 3 lines of this one.
-- [ ] `git add .`, `git commit -m "Lab 26 code"`, `git push`. Then `git switch -c refresh`.
+- [ ] Copy from your lab 27 folder: `app/`, `docs/`, `migrations/`, `alembic.ini`, `service.py`, `ARCHITECTURE.md`, `requirements.txt`, `pytest.ini`, `.env.example`, `.env`.
+- [ ] Do not copy `tests/`, `bench.py`, `conftest.py`, `make_admin.py`, `.gitignore`, `.git`, `.venv` or `.db` files.
+- [ ] Copy the top part of your lab 27 README over the first 3 lines of this one.
+- [ ] `git add .`, `git commit -m "Lab 27 code"`, `git push`. Then `git switch -c profile`.
 
-Lab 26 not finished yet? Copy what you have. Its tests are here too, and its deadline does not change.
+Lab 27 not finished yet? Copy what you have. Its tests are here too.
 
-## Lesson 1, part A. The table (10 min)
+## Part A. Bio and PATCH /users/me (20 min)
 
-- [ ] In `app/models.py`, add a model. One row is one refresh token that the server gave out:
+- [ ] In `app/models.py`, add two columns and a property to `User`:
 
 ```python
-class RefreshToken(Base):
-    __tablename__ = "refresh_tokens"
+    bio: Mapped[str | None]
+    avatar: Mapped[str | None]          # the file name in uploads/avatars, made by the server
 
-    jti: Mapped[str] = mapped_column(primary_key=True)        # the id written inside the token
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
-    used: Mapped[bool] = mapped_column(default=False)         # True after refresh or logout
+    @property
+    def avatar_url(self) -> str | None:
+        return f"/users/{self.id}/avatar" if self.avatar else None
 ```
 
-- [ ] `alembic revision --autogenerate -m "add refresh_tokens"`, then `alembic upgrade head`. A new table needs nothing by hand.
+- [ ] `alembic revision --autogenerate -m "add bio and avatar"`, then `alembic upgrade head`. Both columns may be empty (`str | None`), so old rows are fine and one step is enough.
 
-## Lesson 1, part B. Two kinds of token (15 min)
-
-- [ ] In `app/config.py`, change the access time to 15 and add the refresh time:
+- [ ] In `app/schemas.py`, add two lines at the end of `UserOut`, and two new schemas:
 
 ```python
-    access_token_minutes: int = 15        # short: it cannot be taken back
-    refresh_token_days: int = 7           # long: kept in the database, can be taken back
+class UserOut(BaseModel):
+    ...
+    bio: str | None = None
+    avatar_url: str | None = None
+
+
+class ProfilePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")       # name, role and password cannot change here
+
+    display_name: Annotated[str, Field(min_length=1, max_length=64)] | None = None
+    bio: Annotated[str, Field(max_length=200)] | None = None
+
+
+class PasswordIn(BaseModel):
+    old_password: str
+    new_password: Annotated[str, Field(min_length=8, max_length=128)]
 ```
 
-Put `ACCESS_TOKEN_MINUTES=15` and `REFRESH_TOKEN_DAYS=7` in `.env` and `.env.example` too.
-
-- [ ] In `app/security.py`, replace `create_access_token` and `read_access_token` with these four functions. Each token now says what it is: `"type"`.
+- [ ] In `app/routers/users.py`, right after `read_me`:
 
 ```python
-def create_access_token(sub: str, minutes: int | None = None) -> str:
-    exp = datetime.now(timezone.utc) + timedelta(minutes=minutes or settings.access_token_minutes)
-    payload = {"sub": sub, "type": "access", "exp": exp}
-    return jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
-
-
-def create_refresh_token(sub: str, jti: str) -> str:
-    exp = datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_days)
-    payload = {"sub": sub, "type": "refresh", "jti": jti, "exp": exp}
-    return jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
-
-
-def read_token(token: str, kind: str) -> dict:
-    payload = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
-    if payload.get("type") != kind:
-        raise jwt.InvalidTokenError(f"not an {kind} token")
-    return payload
-
-
-def read_access_token(token: str) -> dict:
-    return read_token(token, "access")
+@router.patch("/me", response_model=UserOut)
+def change_me(payload: ProfilePatch, session: SessionDep, user: CurrentUser):
+    for field, value in payload.model_dump(exclude_none=True).items():
+        setattr(user, field, value)
+    session.commit()
+    session.refresh(user)
+    return user
 ```
 
-`app/deps.py` does not change: it already calls `read_access_token`, and that now says no to a refresh token. Your WebSocket route gets the same check for free.
+- [ ] `pytest tests/test_12_profile.py -k "patch or bio"`: 8 passed
 
-> **Зачем `"type"`.** Оба токена подписаны одним ключом. Без `type` refresh-токен на 7 дней подошёл бы и к `GET /users/me`, и вся польза короткого access-токена пропала бы. Тест `test_refresh_token_is_not_an_access_token` проверяет именно это.
+> **Почему `/users/me`, а не `/users/{id}`.** Пользователя берём из токена, а не из адреса. Чужой id в адрес не подставить, поэтому проверка «это мой профиль?» не нужна вообще.
+>
+> **`exclude_none=True`.** Меняем только то, что прислали. `{"bio": "..."}` не трогает `display_name`. Чтобы стереть bio, присылают пустую строку `""`.
 
-## Lesson 1, part C. Login gives a pair (10 min)
+## Part B. Change the password (20 min)
 
-- [ ] In `app/schemas.py`, add `refresh_token: str` to `Token`, and a new schema:
+- [ ] In `app/routers/users.py`:
 
 ```python
-class RefreshIn(BaseModel):
-    refresh_token: str
+@router.post("/me/password", status_code=204)
+def change_password(payload: PasswordIn, session: SessionDep, user: CurrentUser) -> None:
+    if not verify_password(payload.old_password, user.password_hash):
+        raise HTTPException(403, "Old password is wrong")
+    user.password_hash = hash_password(payload.new_password)
+    # Every device logged in with the old password must log in again.
+    session.execute(delete(RefreshToken).where(RefreshToken.user_id == user.id))
+    session.commit()
 ```
 
-- [ ] In `app/routers/auth.py`, add a helper and use it at the end of `login`:
+Imports: `delete` from `sqlalchemy`, `RefreshToken` from `app.models`, `PasswordIn` and `ProfilePatch` from `app.schemas`, `verify_password` from `app.security`.
+
+- [ ] `pytest tests/test_12_profile.py -k "change_password or old_password or new_password or closes"`: 4 passed
+
+> **Зачем старый пароль, если токен уже есть.** Токен могли украсть, или телефон остался открытым на столе. Со старым паролем чужой человек не сменит пароль и не отберёт аккаунт.
+>
+> **Почему удаляем refresh-токены.** Пароль меняют, когда боятся, что его знает кто-то ещё. Значит, и все входы со старым паролем надо закрыть. Строки удаляются, поэтому старый refresh-токен получает обычный 401 «Invalid refresh token».
+
+## Part C. Upload an avatar (30 min)
+
+- [ ] In `app/config.py`, two new settings (and the same two lines in `.env.example`: `UPLOAD_DIR=uploads`, `AVATAR_MAX_BYTES=1000000`):
 
 ```python
+    upload_dir: str = "uploads"           # files from users go here, never into the code folders
+    avatar_max_bytes: int = 1_000_000     # 1 MB
+```
+
+- [ ] In `.gitignore`, check that `uploads/` and `test_uploads/` are there. Files from users never go to GitHub.
+
+- [ ] At the top of `app/routers/users.py`:
+
+```python
+from pathlib import Path
 from uuid import uuid4
 
+from fastapi import UploadFile
+from fastapi.responses import FileResponse
 
-def new_pair(session, user: User) -> Token:
-    """A new access token and a new refresh token. The refresh token gets its own row."""
-    jti = uuid4().hex
-    session.add(RefreshToken(jti=jti, user_id=user.id))
+from app.config import settings
+
+# The first bytes of a file say what it really is. The name and content_type are only what the client says.
+KINDS = {b"\x89PNG\r\n\x1a\n": ".png", b"\xff\xd8\xff": ".jpg"}
+
+
+def avatar_dir() -> Path:
+    folder = Path(settings.upload_dir) / "avatars"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+```
+
+- [ ] The route:
+
+```python
+@router.post("/me/avatar", response_model=UserOut)
+def upload_avatar(file: UploadFile, session: SessionDep, user: CurrentUser):
+    data = file.file.read(settings.avatar_max_bytes + 1)      # one byte more than allowed is enough to know
+    if len(data) > settings.avatar_max_bytes:
+        raise HTTPException(413, f"File is larger than {settings.avatar_max_bytes} bytes")
+    ext = next((ext for start, ext in KINDS.items() if data.startswith(start)), None)
+    if ext is None:
+        raise HTTPException(415, "Only PNG or JPEG images")
+
+    name = uuid4().hex + ext                 # our name, never the client's file.filename
+    (avatar_dir() / name).write_bytes(data)
+    if user.avatar:
+        (avatar_dir() / user.avatar).unlink(missing_ok=True)
+    user.avatar = name
     session.commit()
-    return Token(
-        access_token=create_access_token(user.name),
-        refresh_token=create_refresh_token(user.name, jti),
-        token_type="bearer",
-    )
+    session.refresh(user)
+    return user
 ```
+
+- [ ] `pytest tests/test_12_profile.py -k "upload or 413 or 415 or trusted or file_name"`: 8 passed
+
+> **Почему не верим `content_type` и имени файла.** Их пишет клиент. Переименуйте `virus.exe` в `cat.png`, и браузер честно отправит `image/png`. Первые байты файла подделать сложнее: у каждого PNG они одни и те же (`89 50 4E 47`), у JPEG тоже (`FF D8 FF`).
+>
+> **Почему имя придумывает сервер.** Имя с `..` вывело бы файл из папки `uploads/avatars` и записало его поверх вашего кода, например в `app/main.py`. Имя `uuid4().hex` всегда новое и без папок.
+>
+> **413 и 415.** 413 Content Too Large: файл больше лимита. 415 Unsupported Media Type: тип не тот. Читаем не весь файл, а лимит плюс один байт: если прочитался лишний байт, файл уже слишком большой.
+
+## Part D. Give the avatar back (15 min)
+
+- [ ] In `app/routers/users.py`:
 
 ```python
-    return new_pair(session, user)          # the last line of login
+@router.get("/{user_id}/avatar")
+def get_avatar(user_id: int, session: SessionDep, viewer: CurrentUser):
+    owner = session.get(User, user_id)
+    if owner is None or not owner.avatar:
+        raise HTTPException(404, "No avatar")
+    return FileResponse(avatar_dir() / owner.avatar)
 ```
 
-- [ ] `pytest tests/test_11_refresh.py -k "two_tokens or have_a_type or short or stored or not_an_access or still_works"`: 6 passed
-
-> **Что такое `jti`.** «JWT ID», стандартное имя для номера токена. Внутри refresh-токена лежит `jti`, в таблице лежит строка с тем же `jti`. По нему сервер находит строку и смотрит, не закрыт ли токен. Сам токен в базе не хранится, только его номер.
-
-## Lesson 1, part D. `POST /auth/refresh` (10 min)
-
-- [ ] In `app/routers/auth.py`:
-
-```python
-def find_refresh_token(session, token: str) -> RefreshToken:
-    try:
-        payload = read_token(token, "refresh")
-    except jwt.InvalidTokenError:
-        raise HTTPException(401, "Invalid refresh token")
-    stored = session.get(RefreshToken, payload.get("jti", ""))
-    if stored is None:
-        raise HTTPException(401, "Invalid refresh token")
-    return stored
-
-
-@router.post("/refresh", response_model=Token)
-def refresh(payload: RefreshIn, session: SessionDep):
-    stored = find_refresh_token(session, payload.refresh_token)
-    stored.used = True
-    return new_pair(session, session.get(User, stored.user_id))       # commits both rows
-```
-
-Imports you need: `import jwt`, `RefreshToken` from `app.models`, `RefreshIn` from `app.schemas`, `create_refresh_token` and `read_token` from `app.security`.
-
-- [ ] `pytest tests/test_11_refresh.py -k "new_pair or cannot_refresh or broken_refresh or without_body"`: 4 passed
-
-> **Почему refresh отдаёт новый refresh-токен.** Это называется ротация: каждый refresh-токен работает один раз. Старый помечается `used = True`, клиент получает новую пару. Так у каждого токена короткая жизнь, даже если пользователь сидит в приложении неделю.
-
-## Lesson 2, part E. A used token comes back (15 min)
-
-`refresh` marks the token used, but it never checks `used`. Try it in `/docs`: the same refresh token works again and again.
-
-- [ ] Add the check at the top of `refresh`, right after `find_refresh_token`:
-
-```python
-    if stored.used:
-        # A used token came back: someone has a copy. Close every refresh token of this user.
-        for token in session.scalars(select(RefreshToken).where(RefreshToken.user_id == stored.user_id)):
-            token.used = True
-        session.commit()
-        raise HTTPException(401, "Refresh token reused, log in again")
-```
-
-- [ ] `pytest tests/test_11_refresh.py -k "works_once or reuse"`: 2 passed
-
-> **Почему закрываются все токены.** Сервер не знает, кто прислал старый токен: вор или сам пользователь. Зато он точно знает, что копий две. Поэтому он закрывает всё, и обоим придётся войти заново. Настоящий пользователь знает пароль и войдёт. Вор пароля не знает.
-
-## Lesson 2, part F. Logout (10 min)
-
-- [ ] One more route in `app/routers/auth.py`:
-
-```python
-@router.post("/logout", status_code=204)
-def logout(payload: RefreshIn, session: SessionDep) -> None:
-    stored = find_refresh_token(session, payload.refresh_token)
-    stored.used = True
-    session.commit()
-```
-
-- [ ] `pytest tests/test_11_refresh.py`: 14 passed
-
-> **Что logout не может.** Access-токен после logout ещё работает, пока не истечёт его `exp`. Сервер не хранит access-токены и не может их закрыть. Поэтому access живёт 15 минут, а не неделю: это самое долгое, что украденный access-токен может прожить.
-
-## Hand in by 16:50 (10 min)
-
-- [ ] Go through the table in `REPORT.md` in `/docs`
+- [ ] `pytest tests/test_12_profile.py`: 25 passed
 - [ ] `pytest`: everything passes
-- [ ] Commit, push, open a PR from `refresh`, read your own **Files changed**, merge
-- [ ] `REPORT.md` filled in, committed to `main`
 
-Deadline: Thu 03.12, 23:59.
+> **Зачем `viewer: CurrentUser`, если он не используется.** Это проверка доступа: без токена 401. Аватары видят только те, кто вошёл в систему, а не весь интернет.
+
+## Try it in /docs (10 min)
+
+- [ ] `fastapi dev app/main.py`, open `/docs`, log in with the Authorize button.
+- [ ] `POST /users/me/avatar`: Swagger shows a «Choose File» button. Upload any PNG or JPEG photo under 1 MB.
+- [ ] Open the `avatar_url` from the answer in Bruno with your token (Auth, Bearer Token). Bruno shows the picture.
+- [ ] Look into `uploads/avatars/`: what is the file called?
+
+## Hand in by Tue 08.12, 23:59
+
+- [ ] `REPORT.md` filled in
+- [ ] `pytest`: everything passes
+- [ ] Commit, push, open a PR from `profile`, read your own **Files changed**, merge

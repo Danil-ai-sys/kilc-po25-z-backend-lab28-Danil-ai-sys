@@ -1,43 +1,39 @@
-# Report, lab 27
+# Report, lab 28
 
 **Name: Sobar Danil**
 **Group: PO 25-Z**
 
 ## PR
 
-- My `refresh` PR: https://github.com/Danil-ai-sys/kilc-po25-z-backend-lab27-Danil-ai-sys/pull/1
+- My `profile` PR:
 
-## Tokens in /docs
+## Requests in /docs
 
-Log in with `POST /auth/token` (the route itself, not the Authorize button: you need the answer). Call the refresh token from that answer R1. Then do the requests in this order and write the status code of each.
+Log in with the Authorize button. Do the requests in this order and write the status code of each.
 
 | # | Request | Status |
 |---|---|---|
-| 1 | `POST /auth/refresh` with R1. Call the new refresh token R2 | 200 |
-| 2 | `POST /auth/refresh` with R1 again | 401 |
-| 3 | `POST /auth/refresh` with R2 | 401 |
-| 4 | `GET /users/me` with R1 as the token (Bruno: Auth, Bearer Token) | 401 |
-| 5 | Log in again. `POST /auth/logout` with the new refresh token | 204 |
-| 6 | `POST /auth/refresh` with the token from line 5 | 401 |
+| 1 | `PATCH /users/me` with `{"bio": "Hello"}` | 200 |
+| 2 | `PATCH /users/me` with `{"role": "admin"}` | 422 |
+| 3 | `POST /users/me/avatar` with a photo under 1 MB | 200 |
+| 4 | `POST /users/me/avatar` with a PDF or a `.txt` file | 415 |
+| 5 | `POST /users/me/avatar` with a photo over 1 MB | 413 |
+| 6 | `GET` the `avatar_url` from line 3, without a token (Bruno, Auth: No Auth) | 401 |
+| 7 | `POST /users/me/password` with a wrong `old_password` | 403 |
+| 8 | `POST /users/me/password` with the right `old_password` | 204 |
 
-Why did line 3 fail, when R2 was never used? One sentence.
+## Files
 
-Using R1 a second time looked like a stolen copy, so the server marked every refresh token of this user as used, R2 included.
+What is the name of your photo on your computer, and what is its name in `uploads/avatars/`?
 
-## Inside a token
+On my computer: `Снимок экрана 2026-04-21 212200.png`. In `uploads/avatars/`: `795cf99bb21841459587540d8ce72cce.png`.
 
-Run this with your own refresh token in the quotes:
+Rename a `.txt` file to `photo.png` and upload it. What status do you get, and why? One sentence.
 
-```bash
-python -c "import jwt; print(jwt.decode('PASTE-TOKEN-HERE', options={'verify_signature': False}))"
-```
+415: the server checks the first bytes of the file, not its name or `content_type`, and a text file does not start like a PNG or JPEG.
 
-What is inside: `sub` (the user name), `type` (`"refresh"`), `jti` (the id of the row in `refresh_tokens`) and `exp` (when it expires).
+## Password
 
-You did not give it `SECRET_KEY`, and it still worked. What must never go into a token? One sentence.
+After line 8, what happens to the refresh token you got before it? Why is that good? One sentence.
 
-Passwords, `SECRET_KEY` and any other secret data must never go into a token, because it is only signed, not encrypted, and anyone can read it.
-
-After logout, does the access token from line 5 still work for `GET /users/me` (check in Bruno)? Why? One sentence.
-
-Yes (200): the server does not store access tokens and cannot close them, so it works until its `exp`, 15 minutes at most.
+It stops working (401), because its row is deleted, so anyone who logged in with the old password cannot get new tokens.
