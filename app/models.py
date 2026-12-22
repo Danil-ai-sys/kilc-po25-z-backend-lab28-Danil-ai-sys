@@ -12,6 +12,12 @@ class User(Base):
     password_hash: Mapped[str]
     display_name: Mapped[str]
     role: Mapped[str] = mapped_column(server_default="user")     # "user" or "admin"
+    bio: Mapped[str | None]
+    avatar: Mapped[str | None]          # the file name in uploads/avatars, made by the server
+
+    @property
+    def avatar_url(self) -> str | None:
+        return f"/users/{self.id}/avatar" if self.avatar else None
 
 
 class RefreshToken(Base):
